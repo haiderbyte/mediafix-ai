@@ -52,6 +52,7 @@ export default function SettingsScreen() {
             <>
               <StatusLine label="yt-dlp" ready={Boolean(status.data?.ytDlp)} colors={colors} />
               <StatusLine label="ffmpeg" ready={Boolean(status.data?.ffmpeg)} colors={colors} />
+              <StatusLine label="Node / Deno لـ YouTube" ready={Boolean(status.data?.jsRuntime)} colors={colors} />
             </>
           )}
           {!status.data?.ready && !status.isLoading ? (

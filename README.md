@@ -14,8 +14,10 @@
 ## تشغيل الخادم محليًا
 
 ```bash
-python3 -m pip install --user yt-dlp
+python3 -m pip install --user --upgrade "yt-dlp[default]"
 sudo apt-get install ffmpeg
+# yt-dlp الحالي يحتاج JavaScript runtime كاملًا لـ YouTube؛ Node 22+ أو Deno 2.3+
+# Node موجود عادة مع مشروع MediaFix، ويمكن استخدام Deno بدلًا منه.
 pnpm install
 pnpm check
 pnpm dev

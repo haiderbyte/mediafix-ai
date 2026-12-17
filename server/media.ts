@@ -1,4 +1,8 @@
 import { execFile, spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { TRPCError } from "@trpc/server";
@@ -107,8 +111,14 @@ async function commandExists(command: string) {
 }
 
 export async function downloaderStatus() {
-  const [ytDlp, ffmpeg] = await Promise.all([commandExists("yt-dlp"), commandExists("ffmpeg")]);
-  return { ytDlp, ffmpeg, ready: ytDlp && ffmpeg };
+  const [ytDlp, ffmpeg, node, deno] = await Promise.all([
+    commandExists("yt-dlp"),
+    commandExists("ffmpeg"),
+    commandExists("node"),
+    commandExists("deno"),
+  ]);
+  const jsRuntime = node ? "node" : deno ? "deno" : null;
+  return { ytDlp, ffmpeg, jsRuntime, ready: ytDlp && ffmpeg && Boolean(jsRuntime) };
 }
 
 export type RepairResult = {
@@ -235,21 +245,26 @@ export async function buildRepair(input: { url?: string; error?: string; format?
 export async function streamDownload(rawUrl: string, format: "video" | "audio", res: import("express").Response) {
   const { url } = detectProvider(rawUrl);
   const status = await downloaderStatus();
-  if (!status.ytDlp || !status.ffmpeg) {
+  if (!status.ytDlp || !status.ffmpeg || !status.jsRuntime) {
     res.status(501).json({
       error: "downloader_unavailable",
-      message: "الخادم يحتاج إلى yt-dlp وffmpeg قبل تشغيل التنزيل.",
+      message: "الخادم يحتاج إلى yt-dlp وffmpeg وNode.js أو Deno قبل تشغيل التنزيل.",
     });
     return;
   }
 
-  const safeFormat = format === "audio" ? "bestaudio/best" : "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best";
-  const extension = format === "audio" ? "m4a" : "mp4";
-  const filename = `mediafix-${Date.now()}.${extension}`;
-  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-  res.setHeader("Content-Type", format === "audio" ? "audio/mp4" : "video/mp4");
+  const workDir = await mkdtemp(join(tmpdir(), "mediafix-"));
+  const outputTemplate = join(workDir, "download.%(ext)s");
+  const args = ["--no-playlist", "--no-warnings", "--restrict-filenames", "--js-runtimes", status.jsRuntime, "-o", outputTemplate];
+  if (format === "audio") {
+    args.push("-f", "bestaudio/best", "-x", "--audio-format", "m4a");
+  } else {
+    // The temporary-file flow safely lets ffmpeg merge separate video/audio streams.
+    args.push("-f", "bv*[height<=1080]+ba/b[height<=1080]/best", "--merge-output-format", "mp4");
+  }
+  args.push(url.toString());
 
-  const child = spawn("yt-dlp", ["--no-playlist", "--no-warnings", "--restrict-filenames", "-f", safeFormat, "-o", "-", url.toString()], {
+  const child = spawn("yt-dlp", args, {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let errorOutput = "";
@@ -257,12 +272,39 @@ export async function streamDownload(rawUrl: string, format: "video" | "audio", 
     errorOutput += chunk.toString();
   });
   child.on("error", () => {
+    void rm(workDir, { recursive: true, force: true });
     if (!res.headersSent) res.status(500).json({ error: "download_failed", message: "تعذر تشغيل أداة التنزيل." });
     else res.end();
   });
-  child.on("close", (code) => {
-    if (code !== 0) console.warn(`[media] yt-dlp exited ${code}: ${errorOutput.slice(-500)}`);
+  child.on("close", async (code) => {
+    if (code !== 0) {
+      console.warn(`[media] yt-dlp exited ${code}: ${errorOutput.slice(-500)}`);
+      await rm(workDir, { recursive: true, force: true });
+      if (!res.headersSent) res.status(502).json({ error: "download_failed", message: "لم تستطع المنصة تجهيز الملف. جرّب رابطًا عامًا آخر." });
+      else res.end();
+      return;
+    }
+    try {
+      const files = await readdir(workDir);
+      const fileName = files.find((name) => name.startsWith("download."));
+      if (!fileName) throw new Error("download output missing");
+      const filePath = join(workDir, fileName);
+      const fileStats = await stat(filePath);
+      const extension = fileName.split(".").pop()?.toLowerCase() ?? "bin";
+      const contentType = extension === "m4a" ? "audio/mp4" : extension === "mp4" ? "video/mp4" : "application/octet-stream";
+      res.setHeader("Content-Disposition", `attachment; filename="mediafix-${Date.now()}.${extension}"`);
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Content-Length", fileStats.size);
+      createReadStream(filePath).pipe(res);
+      res.once("close", () => void rm(workDir, { recursive: true, force: true }));
+    } catch {
+      await rm(workDir, { recursive: true, force: true });
+      if (!res.headersSent) res.status(500).json({ error: "download_failed", message: "تم تجهيز التنزيل دون العثور على الملف الناتج." });
+      else res.end();
+    }
   });
-  res.on("close", () => child.kill("SIGTERM"));
-  child.stdout.pipe(res);
+  res.once("close", () => {
+    if (!child.killed) child.kill("SIGTERM");
+    void rm(workDir, { recursive: true, force: true });
+  });
 }
