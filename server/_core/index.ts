@@ -8,6 +8,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
+import { streamDownload } from "../media";
 
 async function startServer() {
   const app = express();
@@ -26,6 +27,22 @@ async function startServer() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
+  app.get("/api/media/download", async (req, res) => {
+    const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
+    const format = req.query.format === "audio" ? "audio" : "video";
+    if (!rawUrl) {
+      res.status(400).json({ error: "missing_url", message: "أرسل رابط الوسائط." });
+      return;
+    }
+    try {
+      await streamDownload(rawUrl, format, res);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "تعذر بدء التنزيل.";
+      if (!res.headersSent) res.status(400).json({ error: "download_failed", message });
+      else res.end();
+    }
+  });
+
   app.use(
     "/api/trpc",
     createExpressMiddleware({
@@ -35,8 +52,8 @@ async function startServer() {
   );
 
   const port = parseInt(process.env.PORT || "3000");
-  server.listen(port, () => {
-    console.log("[api] server listening");
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`[api] server listening on ${port}`);
   });
 }
 

@@ -1,48 +1,313 @@
-import { ScrollView, Text, View, TouchableOpacity } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useState } from "react";
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
+import { addMediaHistory } from "@/lib/media-history";
+import { trpc } from "@/lib/trpc";
+import { getApiBaseUrl } from "@/constants/oauth";
+import { useColors } from "@/hooks/use-colors";
 
-/**
- * Home Screen - NativeWind Example
- *
- * This template uses NativeWind (Tailwind CSS for React Native).
- * You can use familiar Tailwind classes directly in className props.
- *
- * Key patterns:
- * - Use `className` instead of `style` for most styling
- * - Theme colors: use tokens directly (bg-background, text-foreground, bg-primary, etc.); no dark: prefix needed
- * - Responsive: standard Tailwind breakpoints work on web
- * - Custom colors defined in tailwind.config.js
- */
-export default function HomeScreen() {
+type Format = "video" | "audio";
+type RepairResult = {
+  source: "rules" | "ai";
+  severity: "info" | "warning" | "error";
+  title: string;
+  summary: string;
+  steps: string[];
+  retryable: boolean;
+  suggestedCommand: string | null;
+};
+
+const platformMeta = {
+  youtube: { label: "YouTube", icon: "logo-youtube" as const, color: "#FF5E57" },
+  instagram: { label: "Instagram", icon: "logo-instagram" as const, color: "#D9468D" },
+  tiktok: { label: "TikTok", icon: "musical-notes" as const, color: "#59E1D3" },
+};
+
+function BrandMark() {
   return (
-    <ScreenContainer className="p-6">
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-        <View className="flex-1 gap-8">
-          {/* Hero Section */}
-          <View className="items-center gap-2">
-            <Text className="text-4xl font-bold text-foreground">Welcome</Text>
-            <Text className="text-base text-muted text-center">
-              Edit app/(tabs)/index.tsx to get started
-            </Text>
+    <View style={styles.brandMark}>
+      <Ionicons name="download" size={22} color="#B8F36B" />
+    </View>
+  );
+}
+
+export default function HomeScreen() {
+  const colors = useColors();
+  const [url, setUrl] = useState("");
+  const [format, setFormat] = useState<Format>("video");
+  const [feedback, setFeedback] = useState("");
+  const [repair, setRepair] = useState<RepairResult | null>(null);
+  const inspect = trpc.media.inspect.useMutation();
+  const repairMutation = trpc.media.repair.useMutation();
+
+  const inspection = inspect.data;
+  const provider = inspection?.provider ? platformMeta[inspection.provider] : null;
+
+  const runInspect = async () => {
+    setFeedback("");
+    setRepair(null);
+    if (!url.trim()) {
+      setFeedback("ألصق رابطًا أولًا من YouTube أو Instagram أو TikTok.");
+      return;
+    }
+    try {
+      await inspect.mutateAsync({ url: url.trim() });
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "تعذر فحص الرابط.");
+    }
+  };
+
+  const openDownload = async () => {
+    if (!inspection) return;
+    setFeedback("");
+    const base = getApiBaseUrl();
+    const endpoint = `/api/media/download?format=${format}&url=${encodeURIComponent(inspection.url)}`;
+    try {
+      await addMediaHistory({ url: inspection.url, provider: inspection.provider, format, status: "ready" });
+      await Linking.openURL(base ? `${base}${endpoint}` : endpoint);
+      setFeedback("بدأنا تجهيز الملف. إذا لم يبدأ التنزيل، افتح شاشة النشاط ثم جرّب الإصلاح الذكي.");
+    } catch {
+      setFeedback("لم نستطع فتح مسار التنزيل على هذا الجهاز.");
+    }
+  };
+
+  const runRepair = async () => {
+    setFeedback("");
+    try {
+      const result = await repairMutation.mutateAsync({ url: url.trim() || undefined, format });
+      setRepair(result);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "تعذر تشغيل الإصلاح الذكي.");
+    }
+  };
+
+  return (
+    <ScreenContainer edges={["top", "left", "right"]}>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <View style={styles.headerRow}>
+          <View style={styles.headerCopy}>
+            <Text style={[styles.eyebrow, { color: colors.primary }]}>MEDIAFIX AI</Text>
+            <Text style={[styles.title, { color: colors.foreground }]}>نزّلها. أصلحها.</Text>
+            <Text style={[styles.subtitle, { color: colors.muted }]}>مساحتك الصغيرة للوسائط العامة، بدون تعقيد.</Text>
+          </View>
+          <BrandMark />
+        </View>
+
+        <View style={[styles.heroCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.cardHeadingRow}>
+            <View style={[styles.liveDot, { backgroundColor: colors.primary }]} />
+            <Text style={[styles.cardKicker, { color: colors.muted }]}>لوحة التنزيل</Text>
+            <Text style={[styles.cardStatus, { color: colors.primary }]}>جاهز</Text>
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.foreground }]}>ضع رابط المحتوى هنا</Text>
+          <Text style={[styles.cardHint, { color: colors.muted }]}>يدعم YouTube وInstagram وTikTok فقط</Text>
+
+          <View style={[styles.inputShell, { backgroundColor: colors.background, borderColor: colors.border }]}>
+            <Ionicons name="link-outline" size={20} color={colors.muted} />
+            <TextInput
+              value={url}
+              onChangeText={(value) => {
+                setUrl(value);
+                if (inspection) inspect.reset();
+                setFeedback("");
+              }}
+              placeholder="https://..."
+              placeholderTextColor={colors.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              style={[styles.input, { color: colors.foreground }]}
+              textAlign="left"
+              returnKeyType="go"
+              onSubmitEditing={runInspect}
+            />
+            {url.length > 0 ? (
+              <Pressable onPress={() => setUrl("")} hitSlop={10}>
+                <Ionicons name="close-circle" size={20} color={colors.muted} />
+              </Pressable>
+            ) : null}
           </View>
 
-          {/* Example Card */}
-          <View className="w-full max-w-sm self-center bg-surface rounded-2xl p-6 shadow-sm border border-border">
-            <Text className="text-lg font-semibold text-foreground mb-2">NativeWind Ready</Text>
-            <Text className="text-sm text-muted leading-relaxed">
-              Use Tailwind CSS classes directly in your React Native components.
-            </Text>
+          <View style={styles.platformRow}>
+            {(Object.keys(platformMeta) as (keyof typeof platformMeta)[]).map((key) => {
+              const item = platformMeta[key];
+              return (
+                <View key={key} style={[styles.platformChip, { backgroundColor: `${item.color}18` }]}>
+                  <Ionicons name={item.icon} size={14} color={item.color} />
+                  <Text style={[styles.platformText, { color: colors.foreground }]}>{item.label}</Text>
+                </View>
+              );
+            })}
           </View>
 
-          {/* Example Button */}
-          <View className="items-center">
-            <TouchableOpacity className="bg-primary px-6 py-3 rounded-full active:opacity-80">
-              <Text className="text-background font-semibold">Get Started</Text>
-            </TouchableOpacity>
+          <View style={[styles.formatRow, { backgroundColor: colors.background }]}>
+            {(["video", "audio"] as Format[]).map((item) => {
+              const active = format === item;
+              return (
+                <Pressable
+                  key={item}
+                  onPress={() => setFormat(item)}
+                  style={[styles.formatButton, active && { backgroundColor: colors.primary }]}
+                >
+                  <Ionicons name={item === "video" ? "videocam-outline" : "musical-note-outline"} size={17} color={active ? "#101411" : colors.muted} />
+                  <Text style={[styles.formatText, { color: active ? "#101411" : colors.muted }]}>{item === "video" ? "فيديو MP4" : "صوت فقط"}</Text>
+                </Pressable>
+              );
+            })}
           </View>
+
+          <Pressable onPress={runInspect} style={[styles.primaryButton, { backgroundColor: colors.primary }]} disabled={inspect.isPending}>
+            {inspect.isPending ? <ActivityIndicator color="#101411" /> : <Ionicons name="scan-outline" size={19} color="#101411" />}
+            <Text style={styles.primaryButtonText}>{inspect.isPending ? "نفحص الرابط..." : "فحص الرابط"}</Text>
+          </Pressable>
+        </View>
+
+        {feedback ? (
+          <View style={[styles.feedback, { backgroundColor: `${colors.warning}18`, borderColor: `${colors.warning}55` }]}>
+            <Ionicons name="information-circle-outline" size={20} color={colors.warning} />
+            <Text style={[styles.feedbackText, { color: colors.foreground }]}>{feedback}</Text>
+          </View>
+        ) : null}
+
+        {inspection && provider ? (
+          <View style={[styles.resultCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.resultTopRow}>
+              <View style={[styles.providerIcon, { backgroundColor: `${provider.color}22` }]}>
+                <Ionicons name={provider.icon} size={23} color={provider.color} />
+              </View>
+              <View style={styles.resultCopy}>
+                <Text style={[styles.resultTitle, { color: colors.foreground }]}>{inspection.title}</Text>
+                <Text style={[styles.resultUrl, { color: colors.muted }]} numberOfLines={1}>{inspection.host}</Text>
+              </View>
+              <View style={[styles.readyBadge, { backgroundColor: `${colors.primary}20` }]}>
+                <Text style={[styles.readyBadgeText, { color: colors.primary }]}>مقبول</Text>
+              </View>
+            </View>
+            <View style={[styles.noteBox, { borderColor: colors.border }]}>
+              <Ionicons name="shield-checkmark-outline" size={17} color={colors.primary} />
+              <Text style={[styles.noteText, { color: colors.muted }]}>{inspection.note}</Text>
+            </View>
+            <Pressable onPress={openDownload} style={[styles.downloadButton, { backgroundColor: colors.primary }]}>
+              <Ionicons name="download-outline" size={19} color="#101411" />
+              <Text style={styles.primaryButtonText}>تنزيل {format === "video" ? "الفيديو" : "الصوت"}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.sectionHeader}>
+          <View>
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>مصلح ذكي</Text>
+            <Text style={[styles.sectionHint, { color: colors.muted }]}>وجدت مشكلة؟ ابدأ من هنا.</Text>
+          </View>
+          <Ionicons name="sparkles-outline" size={23} color={colors.primary} />
+        </View>
+        <View style={[styles.repairCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[styles.repairStripe, { backgroundColor: colors.primary }]} />
+          <View style={styles.repairBody}>
+            <Text style={[styles.repairTitle, { color: colors.foreground }]}>حلّل الرابط أو سبب الفشل</Text>
+            <Text style={[styles.repairText, { color: colors.muted }]}>يصنف المشكلة ويقترح أقصر حل، من دون تجاوز خصوصية المنصة أو حمايتها.</Text>
+            <Pressable onPress={runRepair} style={[styles.secondaryButton, { borderColor: colors.border }]} disabled={repairMutation.isPending}>
+              {repairMutation.isPending ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="sparkles" size={17} color={colors.primary} />}
+              <Text style={[styles.secondaryButtonText, { color: colors.foreground }]}>{repairMutation.isPending ? "يحلل..." : "تشغيل الإصلاح الذكي"}</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {repair ? (
+          <View style={[styles.repairResult, { backgroundColor: colors.surface, borderColor: colors.primary }]}>
+            <View style={styles.resultTopRow}>
+              <View style={[styles.repairResultIcon, { backgroundColor: `${colors.primary}20` }]}>
+                <Ionicons name="construct-outline" size={20} color={colors.primary} />
+              </View>
+              <View style={styles.resultCopy}>
+                <Text style={[styles.resultTitle, { color: colors.foreground }]}>{repair.title}</Text>
+                <Text style={[styles.resultUrl, { color: colors.muted }]}>{repair.source === "ai" ? "تحليل AI" : "تحليل قواعد"}</Text>
+              </View>
+            </View>
+            <Text style={[styles.repairSummary, { color: colors.foreground }]}>{repair.summary}</Text>
+            {repair.steps.map((step: string, index: number) => (
+              <View key={`${step}-${index}`} style={styles.stepRow}>
+                <Text style={[styles.stepNumber, { color: colors.primary }]}>{index + 1}</Text>
+                <Text style={[styles.stepText, { color: colors.muted }]}>{step}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={[styles.disclaimer, { borderColor: colors.border }]}>
+          <Ionicons name="lock-closed-outline" size={15} color={colors.muted} />
+          <Text style={[styles.disclaimerText, { color: colors.muted }]}>استخدم التطبيق مع المحتوى العام الذي تملك حق تنزيله.</Text>
         </View>
       </ScrollView>
     </ScreenContainer>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: { padding: 20, paddingBottom: 36, gap: 16 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
+  headerCopy: { gap: 4, flex: 1 },
+  brandMark: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "#182019", borderWidth: 1, borderColor: "#334A34" },
+  eyebrow: { fontSize: 12, fontWeight: "800", letterSpacing: 1.5 },
+  title: { fontSize: 31, fontWeight: "900", letterSpacing: -0.8 },
+  subtitle: { fontSize: 14, lineHeight: 21 },
+  heroCard: { borderWidth: 1, borderRadius: 24, padding: 18, gap: 12, shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 },
+  cardHeadingRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  liveDot: { width: 7, height: 7, borderRadius: 4 },
+  cardKicker: { fontSize: 12, fontWeight: "700", flex: 1 },
+  cardStatus: { fontSize: 12, fontWeight: "800" },
+  cardTitle: { fontSize: 20, fontWeight: "800", textAlign: "right" },
+  cardHint: { fontSize: 13, textAlign: "right", marginTop: -5 },
+  inputShell: { minHeight: 56, borderWidth: 1, borderRadius: 15, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, gap: 10 },
+  input: { flex: 1, minHeight: 54, fontSize: 15 },
+  platformRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  platformChip: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
+  platformText: { fontSize: 11, fontWeight: "700" },
+  formatRow: { flexDirection: "row", borderRadius: 14, padding: 4, gap: 4 },
+  formatButton: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: 11, paddingVertical: 11 },
+  formatText: { fontSize: 13, fontWeight: "800" },
+  primaryButton: { minHeight: 52, borderRadius: 15, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  primaryButtonText: { color: "#101411", fontSize: 15, fontWeight: "900" },
+  feedback: { borderWidth: 1, borderRadius: 15, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 9 },
+  feedbackText: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "right" },
+  resultCard: { borderWidth: 1, borderRadius: 20, padding: 16, gap: 14 },
+  resultTopRow: { flexDirection: "row", alignItems: "center", gap: 11 },
+  providerIcon: { width: 48, height: 48, borderRadius: 15, justifyContent: "center", alignItems: "center" },
+  resultCopy: { flex: 1, gap: 4 },
+  resultTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
+  resultUrl: { fontSize: 12, textAlign: "right" },
+  readyBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
+  readyBadgeText: { fontSize: 11, fontWeight: "900" },
+  noteBox: { borderTopWidth: 1, paddingTop: 11, flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  noteText: { flex: 1, fontSize: 12, lineHeight: 18, textAlign: "right" },
+  downloadButton: { minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 },
+  sectionTitle: { fontSize: 20, fontWeight: "900", textAlign: "right" },
+  sectionHint: { fontSize: 12, marginTop: 2, textAlign: "right" },
+  repairCard: { borderWidth: 1, borderRadius: 20, flexDirection: "row", overflow: "hidden" },
+  repairStripe: { width: 5 },
+  repairBody: { padding: 16, gap: 9, flex: 1 },
+  repairTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
+  repairText: { fontSize: 13, lineHeight: 20, textAlign: "right" },
+  secondaryButton: { borderWidth: 1, borderRadius: 13, minHeight: 44, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 3 },
+  secondaryButtonText: { fontSize: 13, fontWeight: "800" },
+  repairResult: { borderWidth: 1, borderRadius: 20, padding: 16, gap: 12 },
+  repairResultIcon: { width: 40, height: 40, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  repairSummary: { fontSize: 13, lineHeight: 21, textAlign: "right" },
+  stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  stepNumber: { fontSize: 13, fontWeight: "900", width: 18, textAlign: "center" },
+  stepText: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "right" },
+  disclaimer: { borderTopWidth: 1, paddingTop: 13, flexDirection: "row", alignItems: "center", gap: 7 },
+  disclaimerText: { flex: 1, fontSize: 11, textAlign: "right" },
+});
