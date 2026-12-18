@@ -108,6 +108,13 @@ const config: ExpoConfig = {
     "expo-asset",
     "expo-router",
     [
+      "expo-share-intent",
+      {
+        androidIntentFilters: ["text/*"],
+        androidMultiIntentFilters: [],
+      },
+    ],
+    [
       "expo-audio",
       {
         microphonePermission: "Allow $(PRODUCT_NAME) to access your microphone.",

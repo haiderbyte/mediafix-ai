@@ -6,7 +6,22 @@ import { ScreenContainer } from "@/components/screen-container";
 import { clearMediaHistory, MediaHistoryItem, readMediaHistory } from "@/lib/media-history";
 import { useColors } from "@/hooks/use-colors";
 
-const providerLabels = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" };
+const providerLabels = {
+  youtube: "YouTube",
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  facebook: "Facebook",
+  x: "X / Twitter",
+  reddit: "Reddit",
+  twitch: "Twitch",
+  soundcloud: "SoundCloud",
+  pinterest: "Pinterest",
+  snapchat: "Snapchat",
+  vimeo: "Vimeo",
+  dailymotion: "Dailymotion",
+  streamable: "Streamable",
+  mixcloud: "Mixcloud",
+} satisfies Record<MediaHistoryItem["provider"], string>;
 
 export default function ActivityScreen() {
   const colors = useColors();

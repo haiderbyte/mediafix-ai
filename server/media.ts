@@ -8,12 +8,28 @@ import { promisify } from "node:util";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { aiStatus, askAiJson } from "./ai";
+
 const execFileAsync = promisify(execFile);
 
 export const mediaUrlSchema = z.string().trim().min(8).max(2048);
 export const mediaFormatSchema = z.enum(["video", "audio"]);
 
-export type MediaProvider = "youtube" | "instagram" | "tiktok";
+export type MediaProvider =
+  | "youtube"
+  | "instagram"
+  | "tiktok"
+  | "facebook"
+  | "x"
+  | "reddit"
+  | "twitch"
+  | "soundcloud"
+  | "pinterest"
+  | "snapchat"
+  | "vimeo"
+  | "dailymotion"
+  | "streamable"
+  | "mixcloud";
 export type MediaKind = "video" | "reel" | "short" | "post" | "unknown";
 
 export type MediaInspection = {
@@ -30,6 +46,17 @@ const providerHosts: Record<MediaProvider, string[]> = {
   youtube: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"],
   instagram: ["instagram.com", "www.instagram.com", "instagr.am"],
   tiktok: ["tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"],
+  facebook: ["facebook.com", "www.facebook.com", "fb.watch", "m.facebook.com"],
+  x: ["x.com", "www.x.com", "twitter.com", "www.twitter.com"],
+  reddit: ["reddit.com", "www.reddit.com", "old.reddit.com", "v.redd.it"],
+  twitch: ["twitch.tv", "www.twitch.tv", "clips.twitch.tv"],
+  soundcloud: ["soundcloud.com", "www.soundcloud.com", "on.soundcloud.com"],
+  pinterest: ["pinterest.com", "www.pinterest.com", "pin.it"],
+  snapchat: ["snapchat.com", "www.snapchat.com"],
+  vimeo: ["vimeo.com", "www.vimeo.com", "player.vimeo.com"],
+  dailymotion: ["dailymotion.com", "www.dailymotion.com", "dai.ly"],
+  streamable: ["streamable.com", "www.streamable.com"],
+  mixcloud: ["mixcloud.com", "www.mixcloud.com"],
 };
 
 function normalizedInput(rawUrl: string) {
@@ -60,7 +87,7 @@ export function detectProvider(rawUrl: string): { url: URL; provider: MediaProvi
   if (!provider) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "هذا المصدر غير مدعوم حاليًا. استخدم رابطًا عامًا من YouTube أو Instagram أو TikTok.",
+      message: "هذا المصدر غير مدعوم حاليًا. استخدم رابطًا عامًا من إحدى المنصات الظاهرة في التطبيق.",
     });
   }
   return { url, provider };
@@ -82,6 +109,17 @@ export function inspectMedia(rawUrl: string): MediaInspection {
     youtube: "YouTube",
     instagram: "Instagram",
     tiktok: "TikTok",
+    facebook: "Facebook",
+    x: "X / Twitter",
+    reddit: "Reddit",
+    twitch: "Twitch",
+    soundcloud: "SoundCloud",
+    pinterest: "Pinterest",
+    snapchat: "Snapchat",
+    vimeo: "Vimeo",
+    dailymotion: "Dailymotion",
+    streamable: "Streamable",
+    mixcloud: "Mixcloud",
   };
   const kindLabel: Record<MediaKind, string> = {
     video: "فيديو",
@@ -118,7 +156,7 @@ export async function downloaderStatus() {
     commandExists("deno"),
   ]);
   const jsRuntime = node ? "node" : deno ? "deno" : null;
-  return { ytDlp, ffmpeg, jsRuntime, ready: ytDlp && ffmpeg && Boolean(jsRuntime) };
+  return { ytDlp, ffmpeg, jsRuntime, ready: ytDlp && ffmpeg && Boolean(jsRuntime), ai: aiStatus() };
 }
 
 export type RepairResult = {
@@ -175,8 +213,8 @@ function ruleBasedRepair(input: { url?: string; error?: string; format?: "video"
         source: "rules",
         severity: "error",
         title: "الرابط خارج نطاق المكتبة",
-        summary: "هذه النسخة تدعم YouTube وInstagram وTikTok فقط.",
-        steps: ["انسخ الرابط من أحد المصادر الثلاثة.", "تجنب روابط المشاركة التي لا تبدأ بـ https:// إذا كانت ناقصة.", "لا تستخدم رابطًا لملف محلي أو لموقع آخر."],
+        summary: "هذا الرابط خارج قائمة المنصات المدعومة حاليًا.",
+        steps: ["انسخ الرابط من منصة مدعومة في شاشة التنزيل.", "تأكد أن الرابط يبدأ بـ https://.", "لا تستخدم رابطًا لملف محلي أو لموقع آخر."],
         retryable: false,
         suggestedCommand: null,
       };
@@ -193,53 +231,28 @@ function ruleBasedRepair(input: { url?: string; error?: string; format?: "video"
   };
 }
 
-async function askBuiltInAi(prompt: string) {
-  const baseUrl = process.env.MANUS_API_URL;
-  const apiKey = process.env.MANUS_API_KEY;
-  if (!baseUrl || !apiKey) return null;
-  try {
-    const response = await fetch(`${baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: "أنت مساعد دعم تقني لتطبيق MediaFix AI. كن صريحًا، لا تقترح تجاوز DRM أو الحسابات الخاصة، وأعد JSON فقط." },
-          { role: "user", content: prompt },
-        ],
-        response_format: { type: "json_object" },
-      }),
-    });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const content = body.choices?.[0]?.message?.content;
-    if (!content) return null;
-    const parsed = JSON.parse(content) as Partial<RepairResult>;
-    if (!parsed.title || !parsed.summary || !Array.isArray(parsed.steps)) return null;
-    return {
-      source: "ai" as const,
-      severity: parsed.severity === "error" || parsed.severity === "warning" ? parsed.severity : "info",
-      title: parsed.title,
-      summary: parsed.summary,
-      steps: parsed.steps.slice(0, 4).map(String),
-      retryable: parsed.retryable !== false,
-      suggestedCommand: parsed.suggestedCommand ? String(parsed.suggestedCommand) : null,
-    } satisfies RepairResult;
-  } catch {
-    return null;
-  }
-}
-
 export async function buildRepair(input: { url?: string; error?: string; format?: "video" | "audio" }) {
   const fallback = ruleBasedRepair(input);
-  const ai = await askBuiltInAi(
-    JSON.stringify({
+  const aiResponse = await askAiJson([
+    { role: "system", content: "أنت مساعد دعم تقني لتطبيق MediaFix AI. كن صريحًا، لا تقترح تجاوز DRM أو الحسابات الخاصة، وأعد JSON فقط." },
+    { role: "user", content: JSON.stringify({
       task: "classify_media_download_error",
-      allowedProviders: ["youtube", "instagram", "tiktok"],
+      allowedProviders: Object.keys(providerHosts),
       input: { url: input.url ?? "", error: input.error ?? "", format: input.format ?? "video" },
       expected: { title: "Arabic short title", summary: "Arabic explanation", steps: ["Arabic actionable steps"], retryable: true, suggestedCommand: null },
-    }),
-  );
-  return ai ?? fallback;
+    }) },
+  ]);
+  const parsed = aiResponse as Partial<RepairResult> | null;
+  if (!parsed?.title || !parsed.summary || !Array.isArray(parsed.steps)) return fallback;
+  return {
+    source: "ai" as const,
+    severity: parsed.severity === "error" || parsed.severity === "warning" ? parsed.severity : "info",
+    title: String(parsed.title),
+    summary: String(parsed.summary),
+    steps: parsed.steps.slice(0, 4).map(String),
+    retryable: parsed.retryable !== false,
+    suggestedCommand: parsed.suggestedCommand ? String(parsed.suggestedCommand) : null,
+  } satisfies RepairResult;
 }
 
 export async function streamDownload(rawUrl: string, format: "video" | "audio", res: import("express").Response) {

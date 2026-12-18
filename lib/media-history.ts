@@ -3,7 +3,21 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 export type MediaHistoryItem = {
   id: string;
   url: string;
-  provider: "youtube" | "instagram" | "tiktok";
+  provider:
+    | "youtube"
+    | "instagram"
+    | "tiktok"
+    | "facebook"
+    | "x"
+    | "reddit"
+    | "twitch"
+    | "soundcloud"
+    | "pinterest"
+    | "snapchat"
+    | "vimeo"
+    | "dailymotion"
+    | "streamable"
+    | "mixcloud";
   format: "video" | "audio";
   status: "ready" | "downloaded" | "failed";
   createdAt: string;

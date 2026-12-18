@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useShareIntentContext } from "expo-share-intent";
 import {
   ActivityIndicator,
   Linking,
@@ -32,6 +33,17 @@ const platformMeta = {
   youtube: { label: "YouTube", icon: "logo-youtube" as const, color: "#FF5E57" },
   instagram: { label: "Instagram", icon: "logo-instagram" as const, color: "#D9468D" },
   tiktok: { label: "TikTok", icon: "musical-notes" as const, color: "#59E1D3" },
+  facebook: { label: "Facebook", icon: "logo-facebook" as const, color: "#5B8DEF" },
+  x: { label: "X", icon: "logo-twitter" as const, color: "#A8B0B8" },
+  reddit: { label: "Reddit", icon: "logo-reddit" as const, color: "#FF7A45" },
+  twitch: { label: "Twitch", icon: "logo-twitch" as const, color: "#9B7BFF" },
+  soundcloud: { label: "SoundCloud", icon: "cloud-outline" as const, color: "#FF9D35" },
+  pinterest: { label: "Pinterest", icon: "logo-pinterest" as const, color: "#E05262" },
+  snapchat: { label: "Snapchat", icon: "logo-snapchat" as const, color: "#E6D85B" },
+  vimeo: { label: "Vimeo", icon: "logo-vimeo" as const, color: "#5AB8F5" },
+  dailymotion: { label: "Dailymotion", icon: "play-circle-outline" as const, color: "#72B6FF" },
+  streamable: { label: "Streamable", icon: "film-outline" as const, color: "#64D4A3" },
+  mixcloud: { label: "Mixcloud", icon: "radio-outline" as const, color: "#7BC8FF" },
 };
 
 function BrandMark() {
@@ -44,12 +56,26 @@ function BrandMark() {
 
 export default function HomeScreen() {
   const colors = useColors();
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
   const [url, setUrl] = useState("");
   const [format, setFormat] = useState<Format>("video");
   const [feedback, setFeedback] = useState("");
   const [repair, setRepair] = useState<RepairResult | null>(null);
   const inspect = trpc.media.inspect.useMutation();
   const repairMutation = trpc.media.repair.useMutation();
+
+  useEffect(() => {
+    if (!hasShareIntent) return;
+    const incomingUrl = shareIntent.webUrl ?? shareIntent.text?.match(/https?:\/\/\S+/i)?.[0];
+    if (!incomingUrl) return;
+    // This effect synchronizes the native Android share intent into the input field.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setUrl(incomingUrl.replace(/[),.;]+$/, ""));
+    inspect.reset();
+    setRepair(null);
+    setFeedback("تم لصق الرابط من تطبيق المشاركة. افحصه الآن.");
+    resetShareIntent();
+  }, [hasShareIntent, inspect, resetShareIntent, shareIntent.text, shareIntent.webUrl]);
 
   const inspection = inspect.data;
   const provider = inspection?.provider ? platformMeta[inspection.provider] : null;
@@ -58,7 +84,7 @@ export default function HomeScreen() {
     setFeedback("");
     setRepair(null);
     if (!url.trim()) {
-      setFeedback("ألصق رابطًا أولًا من YouTube أو Instagram أو TikTok.");
+      setFeedback("ألصق رابطًا أولًا من إحدى المنصات المدعومة.");
       return;
     }
     try {
@@ -111,7 +137,7 @@ export default function HomeScreen() {
             <Text style={[styles.cardStatus, { color: colors.primary }]}>جاهز</Text>
           </View>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>ضع رابط المحتوى هنا</Text>
-          <Text style={[styles.cardHint, { color: colors.muted }]}>يدعم YouTube وInstagram وTikTok فقط</Text>
+          <Text style={[styles.cardHint, { color: colors.muted }]}>يدعم منصات اجتماعية متعددة — شارك الرابط هنا مباشرة</Text>
 
           <View style={[styles.inputShell, { backgroundColor: colors.background, borderColor: colors.border }]}>
             <Ionicons name="link-outline" size={20} color={colors.muted} />

@@ -63,6 +63,21 @@ export default function SettingsScreen() {
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.cardHeader}>
             <View style={[styles.cardIcon, { backgroundColor: `${colors.primary}18` }]}>
+              <Ionicons name="sparkles-outline" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.cardCopy}>
+              <Text style={[styles.cardTitle, { color: colors.foreground }]}>مزوّد الإصلاح الذكي</Text>
+              <Text style={[styles.cardHint, { color: colors.muted }]}>السحابي والمحلي يعملان من الخادم، لا من داخل APK.</Text>
+            </View>
+          </View>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <StatusLine label={status.data?.ai?.provider ?? "غير مضبوط"} ready={Boolean(status.data?.ai?.configured)} colors={colors} />
+          <Text style={[styles.installNote, { color: colors.muted }]}>{status.data?.ai?.note ?? "ستظهر حالة المزود بعد الاتصال بالخادم."}</Text>
+        </View>
+
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.cardHeader}>
+            <View style={[styles.cardIcon, { backgroundColor: `${colors.primary}18` }]}>
               <Ionicons name="code-slash-outline" size={20} color={colors.primary} />
             </View>
             <View style={styles.cardCopy}>

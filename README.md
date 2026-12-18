@@ -1,14 +1,15 @@
 # MediaFix AI
 
-تطبيق Expo/React Native مفتوح المصدر لتنظيم تنزيل الوسائط العامة من YouTube وInstagram وTikTok، مع فحص للرابط ومساعد ذكي لإصلاح أخطاء التنزيل.
+تطبيق Expo/React Native مفتوح المصدر لتنظيم تنزيل الوسائط العامة من منصات متعددة، مع فحص للرابط ومساعد ذكي لإصلاح أخطاء التنزيل.
 
 ## ما يفعله الإصدار الأول
 
-- يميز المنصة من الرابط ويرفض المصادر الأخرى.
+- يميز المنصة من الرابط ويرفض المصادر الأخرى. تشمل القائمة YouTube وInstagram وTikTok وFacebook وX/Twitter وReddit وTwitch وSoundCloud وPinterest وSnapchat وVimeo وDailymotion وStreamable وMixcloud.
 - يتيح اختيار فيديو أو صوت.
 - يستخدم `yt-dlp` و`ffmpeg` عبر الخادم عند توفرهما.
 - يصنف أخطاء الخصوصية، حدود المعدل، الروابط غير المدعومة وغياب الأدوات.
-- يدعم تحليلًا اختياريًا عبر LLM المدمج في بيئة Manus دون وضع مفاتيح الخدمة داخل التطبيق.
+- يدعم قواعد محلية، وManus، وأي مزود OpenAI-compatible، وOllama محليًا. تبقى مفاتيح المزود على الخادم ولا توضع داخل التطبيق.
+- يظهر في قائمة مشاركة Android ويستقبل الرابط أو النص ويضعه تلقائيًا في شاشة التنزيل.
 - يحفظ سجلًا محليًا على الجهاز.
 
 ## تشغيل الخادم محليًا
@@ -22,6 +23,34 @@ pnpm install
 pnpm check
 pnpm dev
 ```
+
+## إعداد الذكاء الاصطناعي
+
+الافتراضي هو الإصلاح بالقواعد المحلية. لتفعيل مزود على الخادم، استخدم متغيرات البيئة التالية دون وضعها في Expo أو APK:
+
+```bash
+# Manus المدمج
+MEDIAFIX_AI_PROVIDER=manus
+MANUS_API_URL=https://...
+MANUS_API_KEY=...
+
+# أي API متوافق مع OpenAI
+MEDIAFIX_AI_PROVIDER=openai-compatible
+AI_API_URL=https://provider.example/v1
+AI_API_KEY=...
+AI_MODEL=اسم-النموذج
+
+# Ollama محلي
+MEDIAFIX_AI_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434/v1
+OLLAMA_MODEL=llama3.2
+```
+
+إذا كان `MEDIAFIX_AI_PROVIDER=auto` أو غير مضبوط، يختار الخادم Manus ثم OpenAI-compatible ثم Ollama عند توفر الإعدادات.
+
+## مشاركة الروابط وبناء Android
+
+تمت إضافة `expo-share-intent` مع config plugin. بعد تثبيت الاعتماديات، ابنِ Development Client أو APK عبر EAS/Android؛ لا تعمل المشاركة الأصلية داخل Expo Go. عند اختيار MediaFix AI من قائمة المشاركة، يملأ التطبيق الرابط في شاشة التنزيل، ثم يمكنك فحصه يدويًا قبل بدء التنزيل.
 
 في بيئة Manus Mobile استخدم أوامر `api` و`metro` المعرفة مسبقًا بدل تشغيل `pnpm dev` كعملية واحدة.
 
