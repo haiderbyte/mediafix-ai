@@ -7,12 +7,15 @@ import { trpc } from "@/lib/trpc";
 import { useColors } from "@/hooks/use-colors";
 import {
   defaultsForProvider,
+  fetchAvailableModels,
+  chooseBestModel,
   loadByokSettings,
   maskApiKey,
   saveByokSettings,
   type ByokProvider,
   type ByokSettings,
 } from "@/lib/ai-byok";
+import { BYOK_PROVIDERS } from "@/lib/ai-byok-core";
 
 function StatusLine({ label, ready, colors }: { label: string; ready: boolean; colors: ReturnType<typeof useColors> }) {
   return (
@@ -32,19 +35,41 @@ export default function SettingsScreen() {
   const [byok, setByok] = useState<ByokSettings>(defaultsForProvider("groq"));
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsMessage, setModelsMessage] = useState("");
 
   useEffect(() => {
     loadByokSettings().then(setByok);
   }, []);
 
   const chooseProvider = (provider: ByokProvider) => {
-    setByok((current) => ({ ...defaultsForProvider(provider), apiKey: current.apiKey }));
+    setByok(() => ({ ...defaultsForProvider(provider), apiKey: "" }));
+    setAvailableModels([]);
+    setModelsMessage("");
     setSaved(false);
   };
 
   const persistByok = async () => {
     await saveByokSettings(byok);
     setSaved(true);
+  };
+
+  const loadModels = async () => {
+    setModelsLoading(true);
+    setModelsMessage("");
+    try {
+      const models = await fetchAvailableModels(byok);
+      setAvailableModels(models.slice(0, 30));
+      if (byok.model === "auto" && models.length) {
+        setByok((current) => ({ ...current, model: chooseBestModel(models, current.provider) ?? "auto" }));
+      }
+      setModelsMessage(models.length ? `تم العثور على ${models.length} نموذجًا في حسابك.` : "لم يُرجع الحساب قائمة نماذج؛ سيستخدم التطبيق النموذج التلقائي.");
+    } catch (error) {
+      setModelsMessage(error instanceof Error ? error.message : "تعذر جلب نماذج الحساب.");
+    } finally {
+      setModelsLoading(false);
+    }
   };
 
   return (
@@ -117,18 +142,32 @@ export default function SettingsScreen() {
           </View>
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>المزود</Text>
           <View style={styles.providerChoices}>
-            {([["groq", "Groq Cloud"], ["openai-compatible", "OpenAI-compatible"], ["ollama", "Ollama محلي"]] as [ByokProvider, string][]).map(([provider, label]) => (
-              <Pressable key={provider} onPress={() => chooseProvider(provider)} style={[styles.providerChoice, { borderColor: byok.provider === provider ? colors.primary : colors.border, backgroundColor: byok.provider === provider ? `${colors.primary}14` : colors.background }]}>
-                <Text style={[styles.providerChoiceText, { color: colors.foreground }]}>{label}</Text>
-                {byok.provider === provider ? <Ionicons name="checkmark-circle" size={18} color={colors.primary} /> : null}
+            {BYOK_PROVIDERS.map((option) => (
+              <Pressable key={option.id} onPress={() => chooseProvider(option.id)} style={[styles.providerChoice, { borderColor: byok.provider === option.id ? colors.primary : colors.border, backgroundColor: byok.provider === option.id ? `${colors.primary}14` : colors.background }]}>
+                <Text style={[styles.providerChoiceText, { color: colors.foreground }]}>{option.label}</Text>
+                {byok.provider === option.id ? <Ionicons name="checkmark-circle" size={18} color={colors.primary} /> : null}
               </Pressable>
             ))}
           </View>
           <Text style={[styles.helperText, { color: colors.muted }]}>{byok.provider === "groq" ? "نماذج سريعة عبر Groq Cloud؛ يتصل التطبيق بمفتاحك مباشرة." : byok.provider === "ollama" ? "يتصل بجهاز Ollama المحلي. لا تستخدم 127.0.0.1 إذا كان الخادم على جهاز آخر." : "أدخل عنوان أي API متوافق مع صيغة OpenAI Chat Completions."}</Text>
-          {byok.provider !== "groq" ? (
+          {byok.provider === "openai-compatible" || byok.provider === "ollama" || byok.provider === "lm-studio" ? (
             <TextInput value={byok.baseUrl} onChangeText={(baseUrl) => { setByok((current) => ({ ...current, baseUrl })); setSaved(false); }} placeholder="https://provider.example/v1" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} style={[styles.byokInput, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.background }]} />
           ) : null}
-          <TextInput value={byok.model} onChangeText={(model) => { setByok((current) => ({ ...current, model })); setSaved(false); }} placeholder="اسم النموذج" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} style={[styles.byokInput, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.background }]} />
+          <TextInput value={byok.model} onChangeText={(model) => { setByok((current) => ({ ...current, model })); setSaved(false); }} placeholder="اسم النموذج أو auto للاختيار الذكي" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} style={[styles.byokInput, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.background }]} />
+          <Pressable onPress={loadModels} style={[styles.modelsButton, { borderColor: colors.border }]} disabled={modelsLoading}>
+            <Ionicons name="list-outline" size={17} color={colors.primary} />
+            <Text style={[styles.modelsButtonText, { color: colors.foreground }]}>{modelsLoading ? "نقرأ نماذج حسابك..." : "جلب النماذج واختيار الأنسب"}</Text>
+          </Pressable>
+          {availableModels.length ? (
+            <View style={styles.modelList}>
+              {availableModels.slice(0, 8).map((model) => (
+                <Pressable key={model} onPress={() => setByok((current) => ({ ...current, model }))} style={[styles.modelChip, { borderColor: byok.model === model ? colors.primary : colors.border, backgroundColor: byok.model === model ? `${colors.primary}14` : colors.background }]}>
+                  <Text style={[styles.modelChipText, { color: colors.foreground }]} numberOfLines={1}>{model}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {modelsMessage ? <Text style={[styles.helperText, { color: colors.muted }]}>{modelsMessage}</Text> : null}
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>مفتاح API</Text>
           <View style={[styles.keyInputShell, { borderColor: colors.border, backgroundColor: colors.background }]}>
             <Ionicons name="lock-closed" size={18} color={colors.primary} />
@@ -201,6 +240,11 @@ const styles = StyleSheet.create({
   showKey: { fontSize: 12, fontWeight: "800" },
   saveButton: { minHeight: 48, borderRadius: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   saveButtonText: { color: "#101411", fontSize: 14, fontWeight: "900" },
+  modelsButton: { minHeight: 46, borderWidth: 1, borderRadius: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  modelsButtonText: { fontSize: 13, fontWeight: "800" },
+  modelList: { gap: 7 },
+  modelChip: { minHeight: 40, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, justifyContent: "center" },
+  modelChipText: { fontSize: 11, textAlign: "left" },
   repoRow: { borderTopWidth: 1, paddingTop: 13, flexDirection: "row", alignItems: "center", gap: 8 },
   repoText: { fontSize: 13, fontWeight: "700" },
   notice: { borderTopWidth: 1, paddingTop: 14, flexDirection: "row", alignItems: "flex-start", gap: 8 },

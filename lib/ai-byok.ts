@@ -1,9 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import { DEFAULT_BYOK_SETTINGS, defaultsForProvider, maskApiKey, type ByokProvider, type ByokSettings } from "./ai-byok-core";
+import { BYOK_PROVIDERS, DEFAULT_BYOK_SETTINGS, chooseBestModel, defaultsForProvider, maskApiKey, type ByokProvider, type ByokSettings } from "./ai-byok-core";
 
 export { defaultsForProvider, maskApiKey } from "./ai-byok-core";
+export { chooseBestModel } from "./ai-byok-core";
 export type { ByokProvider, ByokSettings } from "./ai-byok-core";
 
 const STORAGE_KEY = "mediafix.byok.ai.v1";
@@ -22,7 +23,7 @@ export async function loadByokSettings(): Promise<ByokSettings> {
     const raw = await readValue();
     if (!raw) return DEFAULT_BYOK_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ByokSettings>;
-    const provider = parsed.provider && parsed.provider in { groq: true, "openai-compatible": true, ollama: true } ? parsed.provider : DEFAULT_BYOK_SETTINGS.provider;
+    const provider = parsed.provider && BYOK_PROVIDERS.some((item) => item.id === parsed.provider) ? parsed.provider : DEFAULT_BYOK_SETTINGS.provider;
     const defaults = defaultsForProvider(provider);
     return {
       provider,
@@ -39,6 +40,20 @@ export async function saveByokSettings(settings: ByokSettings) {
   await writeValue(JSON.stringify(settings));
 }
 
+function requestHeaders(settings: ByokSettings) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
+  return headers;
+}
+
+export async function fetchAvailableModels(settings: ByokSettings) {
+  if (!settings.baseUrl || (!settings.apiKey && settings.provider !== "ollama" && settings.provider !== "lm-studio")) return [];
+  const response = await fetch(`${settings.baseUrl.replace(/\/$/, "")}/models`, { headers: requestHeaders(settings), signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`تعذر قراءة نماذج الحساب (${response.status})`);
+  const body = (await response.json()) as { data?: Array<{ id?: string }> };
+  return (body.data ?? []).map((item) => item.id).filter((id): id is string => Boolean(id));
+}
+
 export type ByokRepairResult = {
   source: "ai";
   severity: "info" | "warning" | "error";
@@ -51,17 +66,21 @@ export type ByokRepairResult = {
 
 export async function askByokRepair(input: { url?: string; error?: string; format: "video" | "audio" }) {
   const settings = await loadByokSettings();
-  if (!settings.apiKey && settings.provider !== "ollama") return null;
-  if (!settings.baseUrl || !settings.model) return null;
+  if (!settings.apiKey && settings.provider !== "ollama" && settings.provider !== "lm-studio") return null;
+  if (!settings.baseUrl) return null;
 
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
+  let model = settings.model;
+  if (model === "auto" || !model) {
+    const models = await fetchAvailableModels(settings);
+    model = chooseBestModel(models, settings.provider) ?? "llama-3.3-70b-versatile";
+  }
+  const headers = requestHeaders(settings);
   const response = await fetch(`${settings.baseUrl.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers,
     signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({
-      model: settings.model,
+      model,
       temperature: 0.1,
       response_format: { type: "json_object" },
       messages: [
