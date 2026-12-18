@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
@@ -9,13 +9,17 @@ import {
   defaultsForProvider,
   fetchAvailableModels,
   chooseBestModel,
+  loadByokProfiles,
   loadByokSettings,
   maskApiKey,
   saveByokSettings,
+  setByokProfileEnabled,
   type ByokProvider,
+  type ByokProfile,
   type ByokSettings,
 } from "@/lib/ai-byok";
 import { BYOK_PROVIDERS } from "@/lib/ai-byok-core";
+import { checkForUpdates, CURRENT_VERSION, type UpdateStatus } from "@/lib/update-checker";
 
 function StatusLine({ label, ready, colors }: { label: string; ready: boolean; colors: ReturnType<typeof useColors> }) {
   return (
@@ -38,10 +42,21 @@ export default function SettingsScreen() {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsMessage, setModelsMessage] = useState("");
+  const [profiles, setProfiles] = useState<ByokProfile[]>([]);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: "loading" });
 
   useEffect(() => {
-    loadByokSettings().then(setByok);
+    Promise.all([loadByokSettings(), loadByokProfiles()]).then(([settings, savedProfiles]) => {
+      setByok(settings);
+      setProfiles(savedProfiles);
+    });
+    checkForUpdates().then(setUpdateStatus);
   }, []);
+
+  const refreshUpdates = async () => {
+    setUpdateStatus({ state: "loading" });
+    setUpdateStatus(await checkForUpdates());
+  };
 
   const chooseProvider = (provider: ByokProvider) => {
     setByok(() => ({ ...defaultsForProvider(provider), apiKey: "" }));
@@ -52,7 +67,13 @@ export default function SettingsScreen() {
 
   const persistByok = async () => {
     await saveByokSettings(byok);
+    setProfiles(await loadByokProfiles());
     setSaved(true);
+  };
+
+  const toggleProfile = async (profile: ByokProfile) => {
+    await setByokProfileEnabled(profile.id, !profile.enabled);
+    setProfiles(await loadByokProfiles());
   };
 
   const loadModels = async () => {
@@ -140,6 +161,26 @@ export default function SettingsScreen() {
             <Ionicons name="shield-checkmark-outline" size={16} color={colors.primary} />
             <Text style={[styles.localBadgeText, { color: colors.primary }]}>اتصال مباشر · BYOK</Text>
           </View>
+          {profiles.length ? (
+            <View style={styles.savedProfiles}>
+              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>المزودات المحفوظة — بالترتيب</Text>
+              {profiles.map((profile, index) => (
+                <View key={profile.id} style={[styles.profileRow, { borderColor: colors.border, backgroundColor: colors.background }]}>
+                  <Pressable onPress={() => { setByok(profile.settings); setSaved(false); }} style={styles.profileInfo}>
+                    <Text style={[styles.profilePriority, { color: colors.primary }]}>{index + 1}</Text>
+                    <View style={styles.profileCopy}>
+                      <Text style={[styles.profileLabel, { color: colors.foreground }]}>{profile.label}</Text>
+                      <Text style={[styles.profileHint, { color: colors.muted }]}>{profile.settings.provider} · {profile.enabled ? "مفعّل" : "متوقف"}</Text>
+                    </View>
+                  </Pressable>
+                  <Pressable onPress={() => toggleProfile(profile)} hitSlop={8}>
+                    <Ionicons name={profile.enabled ? "checkmark-circle" : "ellipse-outline"} size={23} color={profile.enabled ? colors.primary : colors.muted} />
+                  </Pressable>
+                </View>
+              ))}
+              <Text style={[styles.helperText, { color: colors.muted }]}>عند فشل مزود مفعّل ينتقل التطبيق تلقائيًا إلى التالي دون سؤال.</Text>
+            </View>
+          ) : null}
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>المزود</Text>
           <View style={styles.providerChoices}>
             {BYOK_PROVIDERS.map((option) => (
@@ -179,6 +220,23 @@ export default function SettingsScreen() {
             <Ionicons name={saved ? "checkmark" : "save-outline"} size={18} color="#101411" />
             <Text style={styles.saveButtonText}>{saved ? "تم الحفظ محليًا" : "حفظ إعدادات المزود"}</Text>
           </Pressable>
+        </View>
+
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.cardHeader}>
+            <View style={[styles.cardIcon, { backgroundColor: `${colors.primary}18` }]}><Ionicons name="refresh-outline" size={20} color={colors.primary} /></View>
+            <View style={styles.cardCopy}>
+              <Text style={[styles.cardTitle, { color: colors.foreground }]}>تحديثات المكتبة</Text>
+              <Text style={[styles.cardHint, { color: colors.muted }]}>الإصدار الحالي {CURRENT_VERSION}. الفحص يقرأ Releases فقط ولا ينزّل أو ينفّذ كودًا تلقائيًا.</Text>
+            </View>
+          </View>
+          <Text style={[styles.installNote, { color: colors.muted }]}>
+            {updateStatus.state === "loading" ? "نفحص GitHub..." : updateStatus.state === "available" ? `يتوفر إصدار جديد: ${updateStatus.version}` : updateStatus.state === "current" ? `أنت على آخر إصدار منشور (${updateStatus.version}).` : updateStatus.message}
+          </Text>
+          <View style={styles.updateActions}>
+            <Pressable onPress={refreshUpdates} style={[styles.modelsButton, { borderColor: colors.border }]}><Ionicons name="refresh" size={17} color={colors.primary} /><Text style={[styles.modelsButtonText, { color: colors.foreground }]}>فحص الآن</Text></Pressable>
+            {updateStatus.state === "available" ? <Pressable onPress={() => Linking.openURL(updateStatus.url)} style={[styles.saveButton, { backgroundColor: colors.primary }]}><Text style={styles.saveButtonText}>فتح الإصدار</Text></Pressable> : null}
+          </View>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -245,6 +303,14 @@ const styles = StyleSheet.create({
   modelList: { gap: 7 },
   modelChip: { minHeight: 40, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, justifyContent: "center" },
   modelChipText: { fontSize: 11, textAlign: "left" },
+  savedProfiles: { gap: 8 },
+  profileRow: { minHeight: 56, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10 },
+  profileInfo: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
+  profilePriority: { width: 24, height: 24, borderRadius: 12, textAlign: "center", textAlignVertical: "center", fontWeight: "900" },
+  profileCopy: { flex: 1, gap: 2 },
+  profileLabel: { fontSize: 13, fontWeight: "800", textAlign: "right" },
+  profileHint: { fontSize: 11, textAlign: "right" },
+  updateActions: { flexDirection: "row", gap: 8 },
   repoRow: { borderTopWidth: 1, paddingTop: 13, flexDirection: "row", alignItems: "center", gap: 8 },
   repoText: { fontSize: 13, fontWeight: "700" },
   notice: { borderTopWidth: 1, paddingTop: 14, flexDirection: "row", alignItems: "flex-start", gap: 8 },

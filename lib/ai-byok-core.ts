@@ -20,6 +20,18 @@ export type ByokSettings = {
   model: string;
 };
 
+export type ByokProfile = {
+  id: string;
+  label: string;
+  settings: ByokSettings;
+  enabled: boolean;
+  priority: number;
+};
+
+export function sortProfilesByPriority(profiles: ByokProfile[]) {
+  return [...profiles].sort((a, b) => a.priority - b.priority);
+}
+
 export type ProviderOption = { id: ByokProvider; label: string; baseUrl: string; model: string; local?: boolean };
 
 export const BYOK_PROVIDERS: ProviderOption[] = [
