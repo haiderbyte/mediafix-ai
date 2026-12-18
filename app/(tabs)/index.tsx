@@ -17,6 +17,7 @@ import { addMediaHistory } from "@/lib/media-history";
 import { trpc } from "@/lib/trpc";
 import { getApiBaseUrl } from "@/constants/oauth";
 import { useColors } from "@/hooks/use-colors";
+import { askByokRepair } from "@/lib/ai-byok";
 
 type Format = "video" | "audio";
 type RepairResult = {
@@ -111,6 +112,15 @@ export default function HomeScreen() {
   const runRepair = async () => {
     setFeedback("");
     try {
+      try {
+        const byokResult = await askByokRepair({ url: url.trim() || undefined, format });
+        if (byokResult) {
+          setRepair(byokResult);
+          return;
+        }
+      } catch {
+        // If BYOK is not configured or unavailable, use the server rules/provider fallback below.
+      }
       const result = await repairMutation.mutateAsync({ url: url.trim() || undefined, format });
       setRepair(result);
     } catch (error) {
