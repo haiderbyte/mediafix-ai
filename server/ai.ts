@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export type AiProviderName = "manus" | "openai-compatible" | "ollama" | "none";
+export type AiProviderName = "openai-compatible" | "ollama" | "none";
 
 type ChatMessage = { role: "system" | "user"; content: string };
 
@@ -8,25 +8,15 @@ const jsonObjectSchema = z.record(z.string(), z.unknown());
 
 function configuredProvider(): AiProviderName {
   const requested = (process.env.MEDIAFIX_AI_PROVIDER ?? "auto").trim().toLowerCase();
-  if (requested === "manus" || requested === "openai-compatible" || requested === "ollama" || requested === "none") {
+  if (requested === "openai-compatible" || requested === "ollama" || requested === "none") {
     return requested;
   }
-  if (process.env.MANUS_API_URL && process.env.MANUS_API_KEY) return "manus";
   if (process.env.AI_API_URL && process.env.AI_API_KEY) return "openai-compatible";
   if (process.env.OLLAMA_BASE_URL) return "ollama";
   return "none";
 }
 
 function providerConfig(provider: AiProviderName) {
-  if (provider === "manus") {
-    return {
-      name: provider,
-      baseUrl: process.env.MANUS_API_URL,
-      apiKey: process.env.MANUS_API_KEY,
-      model: process.env.MANUS_AI_MODEL ?? "manus-default",
-      usesAuth: true,
-    };
-  }
   if (provider === "openai-compatible") {
     return {
       name: provider,
