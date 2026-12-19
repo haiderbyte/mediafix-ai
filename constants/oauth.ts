@@ -27,6 +27,8 @@ export const OWNER_OPEN_ID = env.ownerId;
 export const OWNER_NAME = env.ownerName;
 export const API_BASE_URL = env.apiBaseUrl;
 
+const PUBLIC_MEDIAFIX_API = "https://mediafix-6ezpz6jw.manus.space";
+
 /**
  * Get the API base URL, deriving from current hostname if not set.
  * Metro runs on 8081, API server runs on 3000.
@@ -48,8 +50,8 @@ export function getApiBaseUrl(): string {
     }
   }
 
-  // Fallback to empty (will use relative URL)
-  return "";
+  // Native APKs do not have a browser hostname; use the public API unless the owner supplied EXPO_PUBLIC_API_BASE_URL.
+  return PUBLIC_MEDIAFIX_API;
 }
 
 export const SESSION_TOKEN_KEY = "app_session_token";

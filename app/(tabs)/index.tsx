@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { addMediaHistory } from "@/lib/media-history";
@@ -20,6 +21,7 @@ import { useColors } from "@/hooks/use-colors";
 import { askByokRepair } from "@/lib/ai-byok";
 
 type Format = "video" | "audio";
+type DownloadTask = { id: string; url: string; format: Format; status: "pending" | "downloading" | "completed" | "failed"; progress: number; error?: string; filename?: string };
 type RepairResult = {
   source: "rules" | "ai";
   severity: "info" | "warning" | "error";
@@ -62,8 +64,24 @@ export default function HomeScreen() {
   const [format, setFormat] = useState<Format>("video");
   const [feedback, setFeedback] = useState("");
   const [repair, setRepair] = useState<RepairResult | null>(null);
+  const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const inspect = trpc.media.inspect.useMutation();
   const repairMutation = trpc.media.repair.useMutation();
+
+  const refreshTasks = async () => {
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/api/media/tasks`);
+      if (response.ok) setTasks(((await response.json()) as { tasks: DownloadTask[] }).tasks);
+    } catch {
+      // Best effort while the API is offline.
+    }
+  };
+
+  useEffect(() => {
+    const kickoff = setTimeout(() => void refreshTasks(), 0);
+    const timer = setInterval(() => void refreshTasks(), 1500);
+    return () => { clearTimeout(kickoff); clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     if (!hasShareIntent) return;
@@ -98,15 +116,19 @@ export default function HomeScreen() {
   const openDownload = async () => {
     if (!inspection) return;
     setFeedback("");
-    const base = getApiBaseUrl();
-    const endpoint = `/api/media/download?format=${format}&url=${encodeURIComponent(inspection.url)}`;
     try {
       await addMediaHistory({ url: inspection.url, provider: inspection.provider, format, status: "ready" });
-      await Linking.openURL(base ? `${base}${endpoint}` : endpoint);
-      setFeedback("بدأنا تجهيز الملف. إذا لم يبدأ التنزيل، افتح شاشة النشاط ثم جرّب الإصلاح الذكي.");
+      const response = await fetch(`${getApiBaseUrl()}/api/media/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: inspection.url, format }) });
+      if (!response.ok) throw new Error("تعذر إنشاء مهمة التنزيل.");
+      await refreshTasks();
+      setFeedback("أضيف التنزيل إلى الطابور. يمكنك متابعة تقدمه أدناه.");
     } catch {
       setFeedback("لم نستطع فتح مسار التنزيل على هذا الجهاز.");
     }
+  };
+
+  const openTaskFile = async (task: DownloadTask) => {
+    await Linking.openURL(`${getApiBaseUrl()}/api/media/tasks/${task.id}/file`);
   };
 
   const runRepair = async () => {
@@ -130,7 +152,14 @@ export default function HomeScreen() {
 
   return (
     <ScreenContainer edges={["top", "left", "right"]}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.screenScroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
             <Text style={[styles.eyebrow, { color: colors.primary }]}>MEDIAFIX AI</Text>
@@ -242,6 +271,18 @@ export default function HomeScreen() {
         ) : null}
 
         <View style={styles.sectionHeader}>
+          <View><Text style={[styles.sectionTitle, { color: colors.foreground }]}>طابور التنزيل</Text><Text style={[styles.sectionHint, { color: colors.muted }]}>يمكن تشغيل تنزيلين في الوقت نفسه، والباقي ينتظر دوره.</Text></View>
+          <Ionicons name="list-outline" size={23} color={colors.primary} />
+        </View>
+        {tasks.length ? tasks.map((task) => (
+          <Animated.View key={task.id} entering={FadeInDown.duration(320)} style={[styles.taskCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.taskTop}><Text style={[styles.taskStatus, { color: task.status === "failed" ? colors.warning : colors.primary }]}>{task.status === "pending" ? "في الانتظار" : task.status === "downloading" ? "جاري التنزيل" : task.status === "completed" ? "اكتمل" : "فشل"}</Text><Text style={[styles.taskUrl, { color: colors.foreground }]} numberOfLines={1}>{task.url}</Text></View>
+            <View style={[styles.progressTrack, { backgroundColor: colors.border }]}><View style={[styles.progressFill, { width: `${task.progress}%`, backgroundColor: task.status === "failed" ? colors.warning : colors.primary }]} /></View>
+            <View style={styles.taskBottom}><Text style={[styles.taskMeta, { color: colors.muted }]}>{task.progress}% · {task.format === "video" ? "فيديو" : "صوت"}</Text>{task.status === "completed" ? <Pressable onPress={() => void openTaskFile(task)}><Text style={[styles.openFile, { color: colors.primary }]}>فتح الملف</Text></Pressable> : null}</View>
+          </Animated.View>
+        )) : <Text style={[styles.emptyTasks, { color: colors.muted }]}>لا توجد تنزيلات في الطابور بعد.</Text>}
+
+        <View style={styles.sectionHeader}>
           <View>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>مصلح ذكي</Text>
             <Text style={[styles.sectionHint, { color: colors.muted }]}>وجدت مشكلة؟ ابدأ من هنا.</Text>
@@ -291,7 +332,8 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  scrollContent: { padding: 20, paddingBottom: 36, gap: 16 },
+  screenScroll: { flex: 1 },
+  scrollContent: { flexGrow: 1, padding: 20, paddingBottom: 54, gap: 16 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
   headerCopy: { gap: 4, flex: 1 },
   brandMark: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "#182019", borderWidth: 1, borderColor: "#334A34" },
@@ -346,4 +388,14 @@ const styles = StyleSheet.create({
   stepText: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "right" },
   disclaimer: { borderTopWidth: 1, paddingTop: 13, flexDirection: "row", alignItems: "center", gap: 7 },
   disclaimerText: { flex: 1, fontSize: 11, textAlign: "right" },
+  taskCard: { borderWidth: 1, borderRadius: 16, padding: 13, gap: 10 },
+  taskTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+  taskStatus: { fontSize: 12, fontWeight: "900" },
+  taskUrl: { flex: 1, fontSize: 12, textAlign: "right" },
+  progressTrack: { height: 7, borderRadius: 7, overflow: "hidden" },
+  progressFill: { height: "100%", borderRadius: 7 },
+  taskBottom: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  taskMeta: { fontSize: 11 },
+  openFile: { fontSize: 12, fontWeight: "900" },
+  emptyTasks: { fontSize: 12, textAlign: "right" },
 });
